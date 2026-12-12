@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS shard_session(
   part_size REAL NOT NULL,
   declared_parts REAL NOT NULL,
   status TEXT NOT NULL,
+  token_state TEXT NOT NULL DEFAULT '令牌正常',
+  token_reason TEXT,
   note TEXT,
   actor TEXT,
   created_at TEXT,
@@ -131,9 +133,19 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """为旧库补齐后加的列（docker 卷里可能是旧 schema）。"""
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(shard_session)").fetchall()}
+    if "token_state" not in cols:
+        conn.execute("ALTER TABLE shard_session ADD COLUMN token_state TEXT NOT NULL DEFAULT '令牌正常'")
+    if "token_reason" not in cols:
+        conn.execute("ALTER TABLE shard_session ADD COLUMN token_reason TEXT")
+
+
 def ensure_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        _migrate(conn)
         conn.commit()
 
 

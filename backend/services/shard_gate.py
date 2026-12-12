@@ -6,9 +6,10 @@ from typing import Any
 
 from db import connect
 from services.shard_core import probe_manifest, session_decision
+from services import token_guard
 
 TABLES = [('buckets', 'bucket_book', '桶册登记'), ('sessions', 'shard_session', '分片会话'), ('parts', 'shard_part', '分片落盘'), ('etags', 'etag_chain', 'ETag链核验'), ('completes', 'merge_complete', '合并完成'), ('lifecycles', 'lifecycle_policy', '生命周期策略'), ('releases', 'outbound_sign', '出站签发')]
-BAD = ("缺口", "摘要不符", "尺寸越界", "已中止", "已过期")
+BAD = ("缺口", "摘要不符", "尺寸越界", "已中止", "已过期", "令牌损坏", "令牌失效")
 
 
 def snapshot(ref: str = "") -> dict[str, Any]:
@@ -109,6 +110,26 @@ def triage() -> dict[str, Any]:
         if bad:
             items.append({"kind": "链上异常", "ref": title, "text": f"有{bad}条异常状态"})
     items.extend(_review_sessions())
+    # 坏令牌跨步拦截：三页现行状态与影子摘要账实核对
+    for entry in token_guard.guard_snapshot()["entries"]:
+        if entry["blocked"]:
+            items.append({"kind": "令牌损坏", "ref": entry["session_no"], "text": entry["reason"]})
+    for shadow in token_guard.shadow_chains():
+        items.append(
+            {
+                "kind": "摘要不符",
+                "ref": str(shadow.get("chain_no")),
+                "text": "坏令牌会话名下的影子组合摘要：" + str(shadow.get("shadow_reason")),
+            }
+        )
+    for shadow in token_guard.shadow_merges():
+        items.append(
+            {
+                "kind": "摘要不符",
+                "ref": str(shadow.get("merge_no")),
+                "text": "合并附页预占坏令牌摘要链编号：" + str(shadow.get("shadow_reason")),
+            }
+        )
     from services.rules import all_rule_entries
 
     for entry in all_rule_entries():

@@ -130,6 +130,41 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
             return _finish(json_bytes({"error": "未登录"}, 401))
         return _finish(json_bytes(gate.run_probe(body or {})))
 
+    # 坏令牌跨步门闩：三页共用同一份现行状态与账实核对
+    if method == "GET" and path == "/api/token-guard/snapshot":
+        try:
+            require_login(req)
+        except PermissionError:
+            return _finish(json_bytes({"error": "未登录"}, 401))
+        from services import token_guard
+
+        return _finish(json_bytes(token_guard.guard_snapshot(req.query.get("ref") or "")))
+    if method == "GET" and path == "/api/token-guard/reconcile":
+        try:
+            require_login(req)
+        except PermissionError:
+            return _finish(json_bytes({"error": "未登录"}, 401))
+        from services import token_guard
+
+        return _finish(json_bytes(token_guard.reconcile()))
+    if method == "POST" and path.startswith("/api/sessions/") and path.endswith("/repair-token"):
+        try:
+            user = require_write(req)
+        except PermissionError as exc:
+            return _finish(json_bytes({"error": str(exc)}, 403))
+        parts = path.strip("/").split("/")
+        try:
+            item_id = int(parts[2])
+        except Exception:
+            return _finish(json_bytes({"error": "bad id"}, 400))
+        from services import sessions_svc
+
+        try:
+            item = sessions_svc.repair_token(item_id, user["username"])
+        except ValueError as exc:
+            return _finish(json_bytes({"error": str(exc)}, 400))
+        return _finish(json_bytes({"item": item}))
+
     if path.startswith("/api/shard/") and method == "POST":
         try:
             require_login(req)

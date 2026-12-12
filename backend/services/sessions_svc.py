@@ -6,8 +6,10 @@ from typing import Any
 
 from db import audit, connect, now_iso
 from services.policy import validate_status
+from services import token_guard
 
 _NUM = ('part_size', 'declared_parts')
+_TOKEN_STATES = {token_guard.TOKEN_OK, token_guard.TOKEN_BAD, token_guard.TOKEN_DEAD}
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
@@ -29,6 +31,12 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     data = dict(payload or {})
     data.setdefault("status", "草稿")
     data.setdefault("note", "")
+    data.setdefault("token_state", token_guard.TOKEN_OK)
+    data.setdefault("token_reason", "")
+    token_state = str(data.get("token_state") or token_guard.TOKEN_OK)
+    if token_state not in _TOKEN_STATES:
+        raise ValueError("令牌状态不允许: " + token_state)
+    data["token_state"] = token_state
     for key in ['session_no', 'bucket_code', 'object_key', 'part_size', 'declared_parts']:
         if data.get(key) in (None, ""):
             raise ValueError(f"{key}不能为空")
@@ -41,7 +49,7 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     data["created_at"] = now_iso()
     data["updated_at"] = now_iso()
     data["actor"] = actor or "system"
-    cols = ['session_no', 'bucket_code', 'object_key', 'part_size', 'declared_parts', 'status', 'note', 'actor', 'created_at', 'updated_at']
+    cols = ['session_no', 'bucket_code', 'object_key', 'part_size', 'declared_parts', 'status', 'token_state', 'token_reason', 'note', 'actor', 'created_at', 'updated_at']
     values = [data.get(col) for col in cols]
     placeholders = ", ".join("?" for _ in cols)
     with connect() as conn:
@@ -55,6 +63,24 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     item = get_item(item_id)
     if not item:
         raise ValueError("写入后读取失败")
+    return item
+
+
+def repair_token(item_id: int, actor: str) -> dict[str, Any]:
+    """修复会话令牌：只有令牌恢复正常后，下游两处才同步开放摘要可写。"""
+    old = get_item(item_id)
+    if not old:
+        raise ValueError("记录不存在")
+    with connect() as conn:
+        conn.execute(
+            "UPDATE shard_session SET token_state=?, token_reason=?, updated_at=? WHERE id=?",
+            (token_guard.TOKEN_OK, "", now_iso(), item_id),
+        )
+        conn.commit()
+    audit("shard_session", item_id, "token", str(old.get("token_state")) + " -> 令牌正常", actor)
+    item = get_item(item_id)
+    if not item:
+        raise ValueError("记录不存在")
     return item
 
 
@@ -107,6 +133,7 @@ def page_bundle() -> dict[str, Any]:
         "sample": rows[:3],
         "note": "分片会话承接对象分片主链，下游联读走完整性门闩。",
         "key_field": "session_no",
+        "token_guard": token_guard.guard_snapshot(),
     }
 
 def sess_check_01() -> str:

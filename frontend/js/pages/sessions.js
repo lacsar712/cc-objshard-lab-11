@@ -9,6 +9,7 @@
     document.getElementById("summary-box").textContent = JSON.stringify(sum, null, 2);
     const chk = await OS.get(api + "/checks");
     document.getElementById("checks-box").textContent = "已跑 " + chk.checks + " 项核对\n" + (chk.sample || []).join("\n");
+    await OS.renderTokenGuard("token-guard-box");
   }
   function bind() {
     OS.wireChrome();
@@ -41,6 +42,17 @@
         const body = raw ? JSON.parse(raw) : {};
         const out = await OS.post("/api/shard/probe", body);
         document.getElementById("probe-out").textContent = JSON.stringify(out, null, 2);
+      } catch (ex) { OS.flash(ex, true); }
+    };
+
+    const br = document.getElementById("btn-repair-token");
+    if (br) br.onclick = async () => {
+      try {
+        const id = document.getElementById("repair-id").value.trim();
+        if (!id) throw new Error("请填写会话行 ID");
+        await OS.post("/api/sessions/" + encodeURIComponent(id) + "/repair-token", {});
+        OS.flash("会话令牌已修复，下游摘要写口将在合法分片落盘后同步开放", false);
+        await refresh();
       } catch (ex) { OS.flash(ex, true); }
     };
 

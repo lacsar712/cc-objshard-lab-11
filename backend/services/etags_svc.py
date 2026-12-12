@@ -6,6 +6,7 @@ from typing import Any
 
 from db import audit, connect, now_iso
 from services.policy import validate_status
+from services import token_guard
 
 _NUM = ('part_count',)
 
@@ -38,19 +39,31 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
                 data[key] = float(data[key])
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"{key}须为数字") from exc
-    data["created_at"] = now_iso()
-    data["updated_at"] = now_iso()
-    data["actor"] = actor or "system"
-    cols = ['chain_no', 'session_no', 'part_count', 'composite_etag', 'status', 'note', 'actor', 'created_at', 'updated_at']
-    values = [data.get(col) for col in cols]
-    placeholders = ", ".join("?" for _ in cols)
-    with connect() as conn:
-        cur = conn.execute(
-            "INSERT INTO etag_chain (" + ", ".join(cols) + ") VALUES (" + placeholders + ")",
-            values,
-        )
-        conn.commit()
-        item_id = int(cur.lastrowid)
+    session_no = str(data.get("session_no") or "")
+    # 摘要核验层跨步防线 + 同会话互斥：坏令牌驳回，且防止两路并发双写摘要主行
+    with token_guard.session_write_lock(session_no):
+        token_guard.ensure_summary_writable(session_no)
+        # 互斥段内复查：同会话同链号已存在则拒绝，杜绝双写
+        with connect() as conn:
+            dup = conn.execute(
+                "SELECT id FROM etag_chain WHERE chain_no=?",
+                (str(data.get("chain_no") or ""),),
+            ).fetchone()
+        if dup:
+            raise ValueError("链号已存在，并发核验请求拒绝重复写入组合摘要")
+        data["created_at"] = now_iso()
+        data["updated_at"] = now_iso()
+        data["actor"] = actor or "system"
+        cols = ['chain_no', 'session_no', 'part_count', 'composite_etag', 'status', 'note', 'actor', 'created_at', 'updated_at']
+        values = [data.get(col) for col in cols]
+        placeholders = ", ".join("?" for _ in cols)
+        with connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO etag_chain (" + ", ".join(cols) + ") VALUES (" + placeholders + ")",
+                values,
+            )
+            conn.commit()
+            item_id = int(cur.lastrowid)
     audit("etag_chain", item_id, "create", "ETag链核验写入", actor)
     item = get_item(item_id)
     if not item:
@@ -65,6 +78,10 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     old = get_item(item_id)
     if not old:
         raise ValueError("记录不存在")
+    # 坏令牌会话名下的链不得被改标为可通过状态，防止绕过创建防线
+    session = token_guard.get_session(str(old.get("session_no") or ""))
+    if token_guard.is_bad_token(session) and status not in {"摘要不符", "缺口", "尺寸越界", "已中止", "已过期"}:
+        raise ValueError(token_guard.reject_reason(session) + "，链状态不得改为" + status)
     with connect() as conn:
         conn.execute(
             "UPDATE etag_chain SET status=?, updated_at=? WHERE id=?",
@@ -107,6 +124,8 @@ def page_bundle() -> dict[str, Any]:
         "sample": rows[:3],
         "note": "ETag链核验承接对象分片主链，下游联读走完整性门闩。",
         "key_field": "chain_no",
+        "token_guard": token_guard.guard_snapshot(),
+        "reconcile": token_guard.reconcile(),
     }
 
 def etag_check_01() -> str:

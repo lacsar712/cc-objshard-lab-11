@@ -28,6 +28,10 @@
       <div id="data-table"></div>
     </section>
     <section class="card">
+      <h2>坏令牌跨步门闩</h2>
+      <div id="token-guard-box" class="muted">加载门闩状态…</div>
+    </section>
+    <section class="card">
       <h2>本页写入</h2>
       <form id="action-form" class="grid-form" data-write-only>
         <label>会话号<input name="session_no" type="text" required /></label>
@@ -36,9 +40,14 @@
         <label>标称片长<input name="part_size" type="number" step="any" required /></label>
         <label>声明片数<input name="declared_parts" type="number" step="any" required /></label>
         <label>状态<select name="status"><option value="草稿">草稿</option><option value="进行中">进行中</option><option value="待核">待核</option><option value="已核对">已核对</option><option value="待合并">待合并</option><option value="已合并">已合并</option><option value="已过期">已过期</option><option value="已中止">已中止</option><option value="缺口">缺口</option><option value="摘要不符">摘要不符</option><option value="尺寸越界">尺寸越界</option><option value="已完成">已完成</option><option value="已签发">已签发</option><option value="待出站">待出站</option><option value="策略生效">策略生效</option><option value="观察中">观察中</option></select></label>
+        <label>会话令牌<select name="token_state"><option value="令牌正常">令牌正常</option><option value="令牌损坏">令牌损坏</option><option value="令牌失效">令牌失效</option></select></label>
         <label>备注<input name="note" /></label>
         <button type="submit">提交写入</button>
       </form>
+      <div class="row" style="margin-top:10px">
+        <label>修复令牌(会话行ID)<input id="repair-id" type="number" min="1" placeholder="例如 3" /></label>
+        <button type="button" id="btn-repair-token">修复会话令牌</button>
+      </div>
     </section>
     <section class="card">
       <h2>本页汇总</h2>

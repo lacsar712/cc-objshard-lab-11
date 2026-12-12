@@ -112,6 +112,35 @@ window.OS = {
     bar.classList.remove("hidden");
     bar.classList.toggle("err", !!err);
     bar.textContent = String(msg && msg.message ? msg.message : msg);
+  },
+  // 三页共用：坏令牌跨步门闩现行状态（同一份 /api/token-guard/snapshot）
+  async renderTokenGuard(elId) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    try {
+      const data = await this.get("/api/token-guard/snapshot");
+      const rec = data.reconcile || {};
+      const head = '<p class="muted">规则：' + (data.rule || "") + "</p>";
+      const recChip = rec.balanced
+        ? '<span class="chip ok">账实齐整 · 影子摘要 0</span>'
+        : '<span class="chip warn">账实失衡 · 影子摘要 ' + rec.shadow_chain_count + ' · 预占附页 ' + rec.shadow_merge_count + "</span>";
+      const rows = (data.entries || []).map((e) => {
+        const stateChip = e.blocked
+          ? '<span class="chip warn">' + e.token_state + "</span>"
+          : '<span class="chip ok">' + e.token_state + "</span>";
+        const writeChip = e.writable
+          ? '<span class="chip ok">摘要可写</span>'
+          : '<span class="chip warn">摘要拒写</span>';
+        return "<tr><td>" + e.session_no + "</td><td>" + stateChip + "</td><td>" + writeChip +
+          '</td><td>' + e.landed_parts + "</td><td>" + e.chain_count + "</td><td>" + e.merge_count +
+          '</td><td class="muted">' + e.reason + "</td></tr>";
+      }).join("");
+      el.innerHTML = head + recChip +
+        '<table><thead><tr><th>会话</th><th>令牌状态</th><th>摘要写口</th><th>合法分片</th><th>摘要链</th><th>合并附页</th><th>拒写/放行原因</th></tr></thead><tbody>' +
+        rows + "</tbody></table>";
+    } catch (err) {
+      el.textContent = err.message || String(err);
+    }
   }
 };
 OS.wireChrome();

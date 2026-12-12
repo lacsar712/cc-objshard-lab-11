@@ -46,12 +46,29 @@ def seed_data() -> None:
                 [*row, ts, ts],
             )
         conn.execute(
-            "INSERT INTO shard_session(session_no, bucket_code, object_key, part_size, declared_parts, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            ["SES-OK", "BKT-HOT", "reports/2026/daily.bin", float(19), 2.0, "进行中", "种子：两片齐全", "seeder", ts, ts],
+            "INSERT INTO shard_session(session_no, bucket_code, object_key, part_size, declared_parts, status, token_state, token_reason, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            ["SES-OK", "BKT-HOT", "reports/2026/daily.bin", float(19), 2.0, "进行中", "令牌正常", "", "种子：两片齐全", "seeder", ts, ts],
         )
         conn.execute(
-            "INSERT INTO shard_session(session_no, bucket_code, object_key, part_size, declared_parts, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            ["SES-GAP", "BKT-GAP", "reports/2026/gap.bin", 8.0, 3.0, "缺口", "种子：序号跳号", "seeder", ts, ts],
+            "INSERT INTO shard_session(session_no, bucket_code, object_key, part_size, declared_parts, status, token_state, token_reason, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            ["SES-GAP", "BKT-GAP", "reports/2026/gap.bin", 8.0, 3.0, "缺口", "令牌正常", "", "种子：序号跳号", "seeder", ts, ts],
+        )
+        conn.execute(
+            "INSERT INTO shard_session(session_no, bucket_code, object_key, part_size, declared_parts, status, token_state, token_reason, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                "SES-OLD",
+                "BKT-GAP",
+                "reports/2026/legacy.bin",
+                8.0,
+                2.0,
+                "尺寸越界",
+                "令牌损坏",
+                "种子：会话令牌字节编码损坏，无合法分片落盘，禁止跨步写组合摘要",
+                "种子：坏令牌空壳会话",
+                "seeder",
+                ts,
+                ts,
+            ],
         )
         conn.execute(
             "INSERT INTO shard_part(part_no, session_no, byte_len, body_md5, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",

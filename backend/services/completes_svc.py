@@ -6,6 +6,7 @@ from typing import Any
 
 from db import audit, connect, now_iso
 from services.policy import validate_status
+from services import token_guard
 
 _NUM = ('merged_bytes',)
 
@@ -38,19 +39,36 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
                 data[key] = float(data[key])
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"{key}须为数字") from exc
-    data["created_at"] = now_iso()
-    data["updated_at"] = now_iso()
-    data["actor"] = actor or "system"
-    cols = ['merge_no', 'chain_no', 'object_etag', 'merged_bytes', 'status', 'note', 'actor', 'created_at', 'updated_at']
-    values = [data.get(col) for col in cols]
-    placeholders = ", ".join("?" for _ in cols)
+    chain_no = str(data.get("chain_no") or "")
+    # 合并附页防线在任何编号预占/落库之前执行：坏令牌或非齐套链直接驳回
     with connect() as conn:
-        cur = conn.execute(
-            "INSERT INTO merge_complete (" + ", ".join(cols) + ") VALUES (" + placeholders + ")",
-            values,
-        )
-        conn.commit()
-        item_id = int(cur.lastrowid)
+        chain_row = conn.execute("SELECT * FROM etag_chain WHERE chain_no=?", (chain_no,)).fetchone()
+    if chain_row is None:
+        raise ValueError(token_guard.REASON_PREFIX + f"：链号 {chain_no} 不存在，合并附页不得预占摘要链编号")
+    session_no = str(dict(chain_row).get("session_no") or "")
+    with token_guard.session_write_lock(session_no):
+        # 互斥段内复查链与令牌，防止与核验队列并发时抢写
+        token_guard.ensure_chain_mergeable(chain_no)
+        with connect() as conn:
+            dup = conn.execute(
+                "SELECT id FROM merge_complete WHERE merge_no=?",
+                (str(data.get("merge_no") or ""),),
+            ).fetchone()
+        if dup:
+            raise ValueError("合并号已存在，并发请求拒绝重复预占摘要链编号")
+        data["created_at"] = now_iso()
+        data["updated_at"] = now_iso()
+        data["actor"] = actor or "system"
+        cols = ['merge_no', 'chain_no', 'object_etag', 'status', 'note', 'actor', 'created_at', 'updated_at', 'merged_bytes']
+        values = [data.get(col) for col in cols]
+        placeholders = ", ".join("?" for _ in cols)
+        with connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO merge_complete (" + ", ".join(cols) + ") VALUES (" + placeholders + ")",
+                values,
+            )
+            conn.commit()
+            item_id = int(cur.lastrowid)
     audit("merge_complete", item_id, "create", "合并完成写入", actor)
     item = get_item(item_id)
     if not item:
@@ -65,6 +83,12 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     old = get_item(item_id)
     if not old:
         raise ValueError("记录不存在")
+    # 坏令牌链上的合并附页不得被标为齐套可合并，失败测乙对账防线
+    chain = token_guard.get_chain(str(old.get("chain_no") or ""))
+    if chain is not None:
+        session = token_guard.get_session(str(chain.get("session_no") or ""))
+        if token_guard.is_bad_token(session) and status not in {"摘要不符", "缺口", "尺寸越界", "已中止", "已过期"}:
+            raise ValueError(token_guard.reject_reason(session) + "，合并附页不得标为" + status)
     with connect() as conn:
         conn.execute(
             "UPDATE merge_complete SET status=?, updated_at=? WHERE id=?",
@@ -107,6 +131,8 @@ def page_bundle() -> dict[str, Any]:
         "sample": rows[:3],
         "note": "合并完成承接对象分片主链，下游联读走完整性门闩。",
         "key_field": "merge_no",
+        "token_guard": token_guard.guard_snapshot(),
+        "reconcile": token_guard.reconcile(),
     }
 
 def comp_check_01() -> str:
